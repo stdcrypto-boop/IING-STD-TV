@@ -1,0 +1,35 @@
+name: Check live stream manifests
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'app/src/main/java/id/iingstd/tv/MainActivity.java'
+      - '.github/workflows/check-streams.yml'
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe HLS manifests
+        shell: python
+        run: |
+          import re, urllib.request, concurrent.futures
+          from pathlib import Path
+          src = Path('app/src/main/java/id/iingstd/tv/MainActivity.java').read_text()
+          urls = re.findall(r'"(https://[^"]+\.m3u8)"', src)
+          def probe(url):
+              try:
+                  with urllib.request.urlopen(url, timeout=12) as r:
+                      data = r.read(65536).decode('utf-8', errors='replace')
+                      return ('MANIFEST OK' if data.lstrip().startswith('#EXTM3U') else 'NOT HLS', url)
+              except Exception as e:
+                  return ('UNVERIFIED: '+str(e), url)
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+              rows = list(pool.map(probe, dict.fromkeys(urls)))
+          import os
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('Manifest checks only; runner region may differ from Indonesia. Not playback verification.\n\n')
+              for status, url in rows:
+                  print(status, url)
+                  f.write('- '+status+' — '+url+'\n')
