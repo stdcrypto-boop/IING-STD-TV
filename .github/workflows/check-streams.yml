@@ -14,22 +14,26 @@ jobs:
       - name: Probe HLS manifests
         shell: python
         run: |
-          import re, urllib.request, concurrent.futures
+          import re, urllib.request, concurrent.futures, subprocess
           from pathlib import Path
           src = Path('app/src/main/java/id/iingstd/tv/MainActivity.java').read_text()
           urls = re.findall(r'"(https://[^"]+\.m3u8)"', src)
+          urls = [u for u in urls if '...' not in u and 'test-streams.mux.dev' not in u]
           def probe(url):
               try:
                   with urllib.request.urlopen(url, timeout=12) as r:
                       data = r.read(65536).decode('utf-8', errors='replace')
-                      return ('MANIFEST OK' if data.lstrip().startswith('#EXTM3U') else 'NOT HLS', url)
+                      if not data.lstrip().startswith('#EXTM3U'):
+                          return ('NOT HLS', url)
+                  result = subprocess.run(['ffmpeg','-nostdin','-v','error','-rw_timeout','10000000','-i',url,'-map','0:v:0','-frames:v','1','-f','null','-'], capture_output=True, timeout=35)
+                  return ('VIDEO DECODE OK' if result.returncode == 0 else 'VIDEO FAILED: '+result.stderr.decode(errors='replace')[-300:].replace('\n',' '), url)
               except Exception as e:
                   return ('UNVERIFIED: '+str(e), url)
           with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
               rows = list(pool.map(probe, dict.fromkeys(urls)))
           import os
           with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
-              f.write('Manifest checks only; runner region may differ from Indonesia. Not playback verification.\n\n')
+              f.write('Video decode probe; runner region may differ from Indonesia. Device playback still requires testing.\n\n')
               for status, url in rows:
                   print(status, url)
                   f.write('- '+status+' — '+url+'\n')
